@@ -79,7 +79,7 @@ button {
 <body>
 <main>
 <h1>Rehearsal Reader</h1>
-<p class="version">Version 5 — Non-medical practice only</p>
+<p class="version">Version 6 — Non-medical practice only</p>
 <h2 id="counter">Ready</h2>
 <div id="instruction"></div>
 <p id="status" role="status">Ready</p>
@@ -350,6 +350,16 @@ function restart() {
 restoreProgress();
 render();
 status(readyMessage());
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js")
+    .then(() => {
+      console.log("Service worker registered");
+    })
+    .catch(error => {
+      console.error("Offline setup failed", error);
+    });
+}
 </script>
 </body>
 </html>
