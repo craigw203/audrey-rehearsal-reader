@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Rehearsal Reader</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;font-family:Arial,sans-serif}
+main{height:100vh;height:100dvh;max-width:760px;margin:auto;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;text-align:center;gap:8px}
+h1{font-size:24px;margin:4px 0}
+h2{font-size:28px;margin:4px 0}
+p{margin:0}
+.version{font-size:15px}
+.notice{font-size:16px;font-weight:bold;color:#ffdc70}
+#instruction{flex:1;min-height:0;overflow-y:auto;font-size:26px;line-height:1.4;padding:8px;white-space:pre-wrap}
+#status{font-size:16px;min-height:20px}
+.controls{flex-shrink:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-weight:bold;border:2px solid #fff;border-radius:10px;background:#fff;color:#000;cursor:pointer}
+#next{grid-column:1/-1;min-height:64px;font-size:30px}
+#setup{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;text-align:left;padding:5px}
+#setup p{font-size:19px;line-height:1.45}
+#setup textarea{min-height:100px;font-size:16px;width:100%;border:2px solid white;border-radius:8px;padding:8px}
+#setup input{width:100%;font-size:18px;padding:8px 0}
+.small{font-size:14px}
+#advancedPanel{flex-shrink:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#advancedNotice{grid-column:1/-1;color:#ffdc70;font-size:16px;font-weight:bold}
+#stepPicker{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+#stepNumber{width:108px;min-height:54px;text-align:center;font-size:25px;border:2px solid white;border-radius:10px;background:#fff;color:#000}
+#stepPicker label{font-size:18px}
+#stepPicker button{flex:1}
+#returnStandard{grid-column:1/-1}
+#referenceStatus{font-size:16px}
+@media(max-height:650px){button,.fileButton{min-height:44px;font-size:20px;padding:6px}#next{min-height:52px;font-size:26px}h1{font-size:20px}h2{font-size:24px}.notice,#advancedNotice{font-size:13px}#stepNumber{min-height:44px}}
+
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Rehearsal Reader</h1>
+<p class="version" id="version">Reader version 8</p>
+<p class="notice">SIMULATION ONLY — no actual pump actions or insulin delivery.</p>
+<section id="setup" hidden>
+  <p>Load the saved version 1.4 script candidate. The file stays on this device. Only the 37 spoken cues are played; facilitator notes are not spoken.</p>
+  <label for="file">Choose the Markdown file from Files</label>
+  <input id="file" type="file" accept=".md,.txt,text/plain,text/markdown">
+  <p>Or paste the full Markdown script below:</p>
+  <textarea id="paste" aria-label="Paste full script" placeholder="Paste the saved version 1.4 script here"></textarea>
+  <button id="import">Load pasted script</button>
+</section>
+<h2 id="counter" hidden>Ready</h2>
+<div id="instruction" hidden></div>
+<p id="status" role="status" aria-live="polite">Checking saved script…</p>
+<div class="controls" id="controls" hidden>
+  <button id="next">Start</button>
+  <button id="repeat">Repeat</button>
+  <button id="pause">Pause</button>
+  <button id="resume">Resume</button>
+  <button id="restart">Restart</button>
+  <button id="remove">Remove Script</button>
+  <button id="advanced">Advanced Mode</button>
+</div>
+<div id="advancedPanel" hidden>
+  <p id="advancedNotice">REFERENCE ONLY — no prior steps or checks are confirmed. Standard progress is unchanged.</p>
+  <div id="stepPicker">
+    <label for="stepNumber">Step number</label>
+    <input id="stepNumber" aria-label="Step Number" type="text" inputmode="numeric" maxlength="2" value="1">
+    <button id="go">Go to Step</button>
+  </div>
+  <button id="previousRef">Previous Step</button>
+  <button id="nextRef">Next Step</button>
+  <button id="readRef">Repeat</button>
+  <button id="stopRef">Pause</button>
+  <button id="returnStandard">Return to Standard</button>
+</div>
+<p class="small" id="offline">Offline setup pending</p>
+</main>
+<script>
+"use strict";
+const KEY="privateRehearsalReaderV8";
+const EXPECTED="b665985a6dfbcf70524a1baa6009ed91e94efabe4488d18b01b41f9401c2a0ca";
+const COUNT=37, LAST=38, GAP=900;
+const $=id=>document.getElementById(id);
+let cues=[],step=0,paused=false,speaking=false,played=false,recovered=false,pending="",token=0,timer=null,storageOK=true,busy=false;
+let advanced=false,referenceStep=1;
+let synth=window.speechSynthesis;
+function status(msg){$("status").textContent=msg+(storageOK?"":" — progress not saved");}
+async function verified(q){
+ if(!Array.isArray(q)||q.length!==COUNT||q.some(x=>typeof x!=="string"||!x))return false;
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(q)));
+ return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("")===EXPECTED;
+}
+function extract(raw){
+ if(!raw.includes("Version 1.4")||!raw.includes("FOR SIMULATION AND REVIEW ONLY"))throw Error("This is not the saved version 1.4 rehearsal draft.");
+ const lines=raw.split(/\r?\n/),start=lines.findIndex(x=>x.startsWith("### B.")),end=lines.findIndex(x=>x.startsWith("### C."));
+ if(start<0||end<=start)throw Error("The numbered rehearsal section is missing.");
+ const matched=lines.slice(start+1,end).map(x=>x.match(/^(\d+)\. “(.*?)”(?:\s|$)/)).filter(Boolean);
+ if(matched.length!==COUNT||matched.some((m,i)=>Number(m[1])!==i+1))throw Error("Expected all 37 numbered cues in order.");
+ return matched.map(m=>m[2]);
+}
+function save(){
+ try{localStorage.setItem(KEY,JSON.stringify({cues,step}));storageOK=true;}catch(e){storageOK=false;}
+}
+function stop(){
+ token++;if(timer!==null){clearTimeout(timer);timer=null;}
+ speaking=false;if(synth)synth.cancel();
+}
+function ready(){return advanced?"Reference only — select a step or return to Standard Mode":pending?"Confirmation pending":paused?"Paused — Tap Resume":step===LAST?"Complete":step===0?"Ready — Tap Start":played?"Ready for your command":"Tap Repeat to hear the cue";}
+function current(){return step===0?"Ready to begin the simulation. Say Tap Start.":step===LAST?"Rehearsal complete. All 37 cues completed. Say Tap Restart to begin again.":cues[step-1];}
+function render(){
+ const loaded=cues.length===COUNT;
+ $("setup").hidden=loaded;$("counter").hidden=!loaded;$("instruction").hidden=!loaded;$("controls").hidden=!loaded||advanced;$("advancedPanel").hidden=!loaded||!advanced;
+ $("version").textContent=loaded?"Reader version 8 • Script version 1.4 • 37 verified cues":"Reader version 8";
+ if(!loaded)return;
+ if(advanced){
+  $("counter").textContent="Advanced • Step "+referenceStep+" of "+COUNT;
+  $("instruction").textContent=cues[referenceStep-1];
+  $("instruction").scrollTop=0;
+  $("stepNumber").value=String(referenceStep);
+  return;
+ }
+ $("counter").textContent=step===0?"Ready":step===LAST?"Complete":"Step "+step+" of "+COUNT;
+ $("instruction").textContent=recovered?"Saved progress restored. Tap Resume to hear this cue again.\n\n"+current():current();
+ $("instruction").scrollTop=0;
+ $("next").textContent=step===0?"Start":step===COUNT?"Finish":"Next";
+ $("restart").textContent=pending==="restart"?"Confirm Restart":"Restart";
+ $("remove").textContent=pending==="remove"?"Confirm Remove":"Remove Script";
+}
+function speak(parts,onFinish=()=>{}){
+ stop();const id=token; speaking=true;status("Speaking");
+ if(!synth||!window.SpeechSynthesisUtterance){speaking=false;status("Audio unavailable. Try Repeat.");return;}
+ let i=0;
+ function play(){
+  if(id!==token)return;
+  if(i>=parts.length){speaking=false;onFinish();status(ready());return;}
+  const part=parts[i++];
+  const u=new SpeechSynthesisUtterance(part.text);
+  u.rate=.8;u.lang="en-US";
+  u.onend=()=>{
+   if(id!==token)return;
+   if(i<parts.length&&part.pause){timer=setTimeout(()=>{timer=null;play();},part.pause);}
+   else play();
+  };
+  u.onerror=()=>{if(id!==token)return;speaking=false;status("Audio unavailable. Try Repeat or Resume.");};
+  try{synth.speak(u);}catch(e){speaking=false;status("Audio unavailable. Try Repeat.");}
+ }
+ play();
+}
+function say(text){speak([{text}]);}
+function read(){
+ played=false;
+ const text=current();
+ // The approved list has a lead-in and six separate sentences.
+ // Preserve every word; insert a deliberate silent interval between items.
+ const parts=step===2?text.match(/[^.]+\./g).map(text=>({text:text.trim(),pause:GAP})):[{text}];
+ if(step>0&&step<LAST){
+  parts[parts.length-1].pause=300;
+  parts.push({text:step===COUNT?"When ready, say Tap Finish.":"When ready, say Tap Next."});
+ }
+ speak(parts,()=>{played=true;});
+}
+function referenceRead(){
+ if(!advanced)return;
+ const text=cues[referenceStep-1];
+ const parts=referenceStep===2?text.match(/[^.]+\./g).map(text=>({text:text.trim(),pause:GAP})):[{text}];
+ speak(parts);
+}
+function openAdvanced(){
+ if(advanced||pending||cues.length!==COUNT)return;
+ stop();
+ if(step>0&&step<LAST){paused=true;played=false;save();}
+ advanced=true;referenceStep=step===0?1:Math.min(step,COUNT);
+ render();
+ status("Advanced Mode — choose a step; standard progress is unchanged.");
+}
+function selectReference(n){
+ if(!advanced)return;
+ if(!Number.isInteger(n)||n<1||n>COUNT){status("Enter a step number from 1 to 37.");return;}
+ stop();referenceStep=n;render();referenceRead();
+}
+function goReference(){
+ const x=$("stepNumber").value.trim();
+ if(!/^\d{1,2}$/.test(x)){status("Enter a step number from 1 to 37.");return;}
+ selectReference(Number(x));
+}
+function returnStandard(){
+ if(!advanced)return;
+ stop();advanced=false;render();status(ready());
+}
+function blocked(){say(pending==="remove"?"Removal requested. Say Tap Confirm Remove, or Tap Resume to cancel.":"Restart requested. Say Tap Confirm Restart, or Tap Resume to cancel.");}
+function next(){
+ if(advanced)return;
+ if(pending){blocked();return;}
+ if(paused){say("Reader paused. Say Tap Resume to continue.");return;}
+ if(step===LAST){say(current());return;}
+ if(speaking){status("Please wait for the current cue to finish.");return;}
+ if(step>0&&!played){status("Hear this cue first. Tap Repeat.");return;}
+ step++;save();render();read();
+}
+function repeat(){
+ if(advanced)return;
+ if(pending){blocked();return;}
+ if(paused){say("Reader paused. Say Tap Resume to continue.");return;}
+ read();
+}
+function pause(){
+ if(advanced)return;
+ if(pending){pending="";render();}
+ if(step>0&&step<LAST){stop();paused=true;played=false;save();status("Paused — Tap Resume");}
+ else {stop();status(ready());}
+}
+function resume(){
+ if(advanced)return;
+ if(pending){pending="";render();if(paused){say("Canceled. Say Tap Resume to continue.");}else{read();}return;}
+ if(!paused){if(step===0||step===LAST)say(current());else status("Not paused. Tap Repeat to hear the cue.");return;}
+ paused=false;recovered=false;save();render();read();
+}
+function restart(){
+ if(advanced)return;
+ if(pending!=="restart"){pending="restart";render();blocked();return;}
+ stop();step=0;paused=false;recovered=false;played=false;pending="";save();render();say("Reader restarted. Say Tap Start to begin.");
+}
+function remove(){
+ if(advanced)return;
+ if(pending!=="remove"){pending="remove";render();blocked();return;}
+ stop();
+ try{localStorage.removeItem(KEY);storageOK=true;}catch(e){storageOK=false;status("Could not remove the saved script.");return;}
+ cues=[];step=0;paused=false;played=false;recovered=false;pending="";$("file").value="";$("paste").value="";render();status("Script removed from browser storage.");
+}
+async function load(raw){
+ if(busy)return;busy=true;
+ try{
+  status("Checking script…");
+  const input=extract(raw);
+  if(!await verified(input))throw Error("The cue text differs from the approved version 1.4 wording. Nothing was loaded.");
+  stop();advanced=false;cues=input;step=0;paused=false;played=false;recovered=false;pending="";
+  $("file").value="";$("paste").value="";
+  save();render();status("Script verified — Tap Start");
+ }catch(e){status(e.message||"Script could not be loaded.");}
+ finally{busy=false;}
+}
+async function init(){
+ try{
+  const saved=localStorage.getItem(KEY);
+  if(saved){
+   const data=JSON.parse(saved);
+   if(!await verified(data.cues))throw Error("Saved script failed verification");
+   if(!Number.isInteger(data.step)||data.step<0||data.step>LAST)throw Error("Saved progress is invalid");
+   cues=data.cues;step=data.step;
+   if(step>0&&step<LAST){paused=true;recovered=true;}
+  }
+ }catch(e){cues=[];step=0;try{localStorage.removeItem(KEY);}catch(e){storageOK=false;}}
+ render();status(cues.length?ready():"Load the saved rehearsal script.");
+}
+$("file").addEventListener("change",async e=>{const f=e.target.files[0];if(f){try{if(f.size>500000)throw Error("The file is too large.");await load(await f.text());}catch(e){status(e.message);}$("file").value="";}});
+$("import").onclick=()=>load($("paste").value);
+$("next").onclick=next;$("repeat").onclick=repeat;$("pause").onclick=pause;$("resume").onclick=resume;$("restart").onclick=restart;$("remove").onclick=remove;
+$("advanced").onclick=openAdvanced;
+$("go").onclick=goReference;
+$("stepNumber").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();goReference();}});
+$("previousRef").onclick=()=>{if(referenceStep<=1){status("Already at the first reference step.");return;}selectReference(referenceStep-1);};
+$("nextRef").onclick=()=>{if(referenceStep>=COUNT){status("Already at the last reference step.");return;}selectReference(referenceStep+1);};
+$("readRef").onclick=referenceRead;
+$("stopRef").onclick=()=>{if(advanced){stop();status("Reference playback paused — Tap Repeat to hear it again.");}};
+$("returnStandard").onclick=returnStandard;
+document.addEventListener("visibilitychange",()=>{
+ if(!document.hidden||!cues.length)return;
+ if(advanced){stop();status("Reference playback paused — Tap Repeat to hear it again.");return;}
+ if(step>0&&step<LAST){stop();paused=true;played=false;pending="";save();render();status(ready());}
+});
+init();
+if("serviceWorker" in navigator){
+ navigator.serviceWorker.register("./sw.js",{scope:"./"}).then(async r=>{
+  await navigator.serviceWorker.ready;
+  const active=r.active||r.waiting||r.installing;
+  if(active&&active.state==="activated")$("offline").textContent="Offline shell installed — test airplane mode";
+  else if(active)active.addEventListener("statechange",()=>{if(active.state==="activated")$("offline").textContent="Offline shell installed — test airplane mode";});
+ }).catch(()=>{$("offline").textContent="Offline setup failed — connect and reload";});
+}else $("offline").textContent="Offline setup unavailable";
+</script>
+</body>
+</html>
