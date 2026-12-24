@@ -69,9 +69,6 @@ button {
   background: white;
   color: black;
 }
-button:disabled {
-  opacity: 0.4;
-}
 #next {
   grid-column: 1 / -1;
   min-height: 64px;
@@ -82,16 +79,16 @@ button:disabled {
 <body>
 <main>
 <h1>Rehearsal Reader</h1>
-<p class="version">Version 3 — Non-medical practice only</p>
+<p class="version">Version 4 — Non-medical practice only</p>
 <h2 id="counter">Ready</h2>
-<div id="instruction">Say Tap Start or press Start.</div>
+<div id="instruction"></div>
 <p id="status" role="status">Ready</p>
 <div class="controls">
 <button id="next" onclick="next()">Start</button>
 <button onclick="repeat()">Repeat</button>
 <button onclick="pause()">Pause</button>
 <button onclick="resume()">Resume</button>
-<button onclick="restart()">Restart</button>
+<button id="restart" onclick="restart()">Restart</button>
 </div>
 </main>
 
@@ -99,6 +96,7 @@ button:disabled {
 let step = 0;
 let paused = false;
 let speaking = false;
+let restartPending = false;
 let speechId = 0;
 
 function status(message) {
@@ -109,6 +107,13 @@ function stopSpeech() {
   speechId++;
   speaking = false;
   speechSynthesis.cancel();
+}
+
+function readyMessage() {
+  if (restartPending) return "Restart confirmation pending";
+  if (paused) return "Paused";
+  if (step === 38) return "Complete";
+  return "Ready for your command";
 }
 
 function speak(text) {
@@ -124,7 +129,7 @@ function speak(text) {
   utterance.onend = function() {
     if (id !== speechId) return;
     speaking = false;
-    status("Ready for your command");
+    status(readyMessage());
   };
 
   utterance.onerror = function() {
@@ -136,6 +141,28 @@ function speak(text) {
   speechSynthesis.speak(utterance);
 }
 
+function instruction() {
+  if (step === 0)
+    return "Ready to begin. Say Tap Start.";
+
+  if (step === 38)
+    return "Rehearsal complete. All 37 steps completed. Say Tap Restart to begin again.";
+
+  return `Practice instruction number ${step}.`;
+}
+
+function readInstruction() {
+  let guidance = "";
+
+  if (step > 0 && step < 37)
+    guidance = " When ready, say Tap Next.";
+
+  if (step === 37)
+    guidance = " When ready, say Tap Finish.";
+
+  speak(instruction() + guidance);
+}
+
 function render() {
   document.getElementById("counter").textContent =
     step === 0 ? "Ready" :
@@ -143,55 +170,124 @@ function render() {
     `Step ${step} of 37`;
 
   document.getElementById("instruction").textContent =
-    step === 0 ? "Say Tap Start or press Start." :
-    step === 38 ? "All 37 steps completed." :
-    `Practice instruction number ${step}. Confirm when ready to continue.`;
+    instruction();
 
   document.getElementById("next").textContent =
     step === 0 ? "Start" :
     step === 37 ? "Finish" : "Next";
 
-  document.getElementById("next").disabled =
-    paused || step === 38;
+  document.getElementById("restart").textContent =
+    restartPending ? "Confirm Restart" : "Restart";
 }
 
-function repeat() {
-  if (paused) return;
-  speak(document.getElementById("instruction").textContent);
+function restartGuidance() {
+  speak("Restart requested. Say Tap Confirm Restart to restart, or Tap Resume to cancel.");
 }
 
 function next() {
-  if (paused || speaking || step === 38) return;
+  if (restartPending) {
+    restartGuidance();
+    return;
+  }
+
+  if (paused) {
+    speak("Reader paused. Say Tap Resume.");
+    return;
+  }
+
+  if (step === 38) {
+    speak("Rehearsal complete. Say Tap Restart to begin again.");
+    return;
+  }
+
+  if (speaking) {
+    speak("Please listen to the current instruction before continuing. " + instruction());
+    return;
+  }
+
   step++;
   render();
-  repeat();
+  readInstruction();
+}
+
+function repeat() {
+  if (restartPending) {
+    restartGuidance();
+    return;
+  }
+
+  if (paused) {
+    speak("Reader paused. Say Tap Resume to continue.");
+    return;
+  }
+
+  readInstruction();
 }
 
 function pause() {
+  if (restartPending) {
+    restartGuidance();
+    return;
+  }
+
+  if (paused) {
+    speak("Reader is already paused. Say Tap Resume.");
+    return;
+  }
+
+  if (step === 0 || step === 38) {
+    speak(instruction());
+    return;
+  }
+
   paused = true;
-  stopSpeech();
-  render();
-  status("Paused");
+  speak("Reader paused. Say Tap Resume when ready.");
 }
 
 function resume() {
-  if (!paused) return;
+  if (restartPending) {
+    restartPending = false;
+    render();
+
+    if (paused) {
+      speak("Restart canceled. Reader remains paused. Say Tap Resume.");
+    } else {
+      speak("Restart canceled. " + instruction());
+    }
+    return;
+  }
+
+  if (!paused) {
+    if (step === 0 || step === 38) {
+      speak(instruction());
+    } else {
+      const command = step === 37 ? "Finish" : "Next";
+      speak(`Reader is not paused. Say Tap ${command} or Tap Repeat.`);
+    }
+    return;
+  }
+
   paused = false;
-  render();
-  repeat();
+  readInstruction();
 }
 
 function restart() {
-  if (!confirm("Restart from the beginning?")) return;
+  if (!restartPending) {
+    restartPending = true;
+    render();
+    restartGuidance();
+    return;
+  }
+
   stopSpeech();
   step = 0;
   paused = false;
+  restartPending = false;
   render();
-  status("Ready");
+  speak("Reader restarted. Say Tap Start to begin.");
 }
 
 render();
 </script>
 </body>
 </html>
- 
