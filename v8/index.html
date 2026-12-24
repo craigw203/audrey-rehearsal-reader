@@ -32,6 +32,7 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
 #cancelSection{background:#000;color:#fff}
 @media(max-height:700px){#sectionMenu{gap:5px;justify-content:flex-start}#sectionMenu button{min-height:44px;font-size:21px;padding:6px}#sectionMenu h2{font-size:21px}}
 #returnStandard{grid-column:1/-1}
+#settingsPanel{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:12px}
 #referenceStatus{font-size:16px}
 @media(max-height:650px){button,.fileButton{min-height:44px;font-size:20px;padding:6px}#next{min-height:52px;font-size:26px}h1{font-size:20px}h2{font-size:24px}.notice,#advancedNotice{font-size:13px}}
 
@@ -41,7 +42,7 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
 <body>
 <main>
 <h1>Rehearsal Reader</h1>
-<p class="version" id="version">Reader version 8.1</p>
+<p class="version" id="version">Reader version 8.2</p>
 <p class="notice">SIMULATION ONLY — no actual pump actions or insulin delivery.</p>
 <section id="setup" hidden>
   <p>Load the saved version 1.4 script candidate. The file stays on this device. Only the 37 spoken cues are played; facilitator notes are not spoken.</p>
@@ -60,7 +61,7 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
   <button id="pause">Pause</button>
   <button id="resume">Resume</button>
   <button id="restart">Restart</button>
-  <button id="remove">Remove Script</button>
+  <button id="settings">Settings</button>
   <button id="advanced">Advanced Mode</button>
 </div>
 <div id="advancedPanel" hidden>
@@ -82,6 +83,12 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
   <button id="sectionResume">Resume Delivery</button>
   <button id="cancelSection">Cancel</button>
 </section>
+<section id="settingsPanel" hidden>
+ <h2>Settings</h2>
+ <p>Removing the script also erases saved rehearsal progress on this device.</p>
+ <button id="remove">Remove Script</button>
+ <button id="closeSettings">Return to Standard</button>
+</section>
 <p class="small" id="offline">Offline setup pending</p>
 </main>
 <script>
@@ -91,7 +98,8 @@ const EXPECTED="b665985a6dfbcf70524a1baa6009ed91e94efabe4488d18b01b41f9401c2a0ca
 const COUNT=37, LAST=38, GAP=900;
 const $=id=>document.getElementById(id);
 let cues=[],step=0,paused=false,speaking=false,played=false,recovered=false,pending="",token=0,timer=null,storageOK=true,busy=false;
-let advanced=false,choosingSection=false,referenceStep=1;
+let advanced=false,choosingSection=false,referenceStep=1,inSettings=false;
+let actionLabel="",deferredFeedback="";
 let synth=window.speechSynthesis;
 function status(msg){$("status").textContent=msg+(storageOK?"":" — progress not saved");}
 async function verified(q){
@@ -111,16 +119,17 @@ function save(){
  try{localStorage.setItem(KEY,JSON.stringify({cues,step}));storageOK=true;}catch(e){storageOK=false;}
 }
 function stop(){
- token++;if(timer!==null){clearTimeout(timer);timer=null;}
+ token++;deferredFeedback="";if(timer!==null){clearTimeout(timer);timer=null;}
  speaking=false;if(synth)synth.cancel();
 }
-function ready(){return choosingSection?"Choose a section":advanced?"Reference only — select a step or return to Standard Mode":pending?"Confirmation pending":paused?"Paused — Tap Resume":step===LAST?"Complete":step===0?"Ready — Tap Start":played?"Ready for your command":"Tap Repeat to hear the cue";}
+function ready(){return inSettings?(pending==="remove"?"Confirm removal or cancel.":"Settings"):choosingSection?"Choose a section":advanced?"Reference only — select a step or return to Standard Mode":pending?"Confirmation pending":paused?"Paused — Tap Resume":step===LAST?"Complete":step===0?"Ready — Tap Start":played?"Ready for your command":"Tap Repeat to hear the cue";}
 function current(){return step===0?"Ready to begin the simulation. Say Tap Start.":step===LAST?"Rehearsal complete. All 37 cues completed. Say Tap Restart to begin again.":cues[step-1];}
 function render(){
  const loaded=cues.length===COUNT;
- $("setup").hidden=loaded;$("counter").hidden=!loaded||choosingSection;$("instruction").hidden=!loaded||choosingSection;$("controls").hidden=!loaded||advanced;$("advancedPanel").hidden=!loaded||!advanced||choosingSection;$("sectionMenu").hidden=!loaded||!advanced||!choosingSection;$("offline").hidden=choosingSection;
- $("version").textContent=loaded?"Reader version 8.1 • Script version 1.4 • 37 verified cues":"Reader version 8.1";
+ $("setup").hidden=loaded;$("counter").hidden=!loaded||choosingSection||inSettings;$("instruction").hidden=!loaded||choosingSection||inSettings;$("controls").hidden=!loaded||advanced||inSettings;$("advancedPanel").hidden=!loaded||!advanced||choosingSection||inSettings;$("sectionMenu").hidden=!loaded||!advanced||!choosingSection||inSettings;$("settingsPanel").hidden=!loaded||!inSettings;$("offline").hidden=choosingSection||inSettings;
+ $("version").textContent=loaded?"Reader version 8.2 • Script version 1.4 • 37 verified cues":"Reader version 8.2";
  if(!loaded||choosingSection)return;
+ if(inSettings){$("remove").textContent=pending==="remove"?"Confirm Remove":"Remove Script";$("closeSettings").textContent=pending==="remove"?"Cancel":"Return to Standard";return;}
  if(advanced){
   $("counter").textContent="Advanced • Step "+referenceStep+" of "+COUNT;
   $("instruction").textContent=cues[referenceStep-1];
@@ -134,13 +143,14 @@ function render(){
  $("restart").textContent=pending==="restart"?"Confirm Restart":"Restart";
  $("remove").textContent=pending==="remove"?"Confirm Remove":"Remove Script";
 }
-function speak(parts,onFinish=()=>{}){
+function speak(parts,onFinish=()=>{},afterStatus=ready){
+ if(actionLabel){parts=[{text:actionLabel+".",pause:120},...parts];actionLabel="";}
  stop();const id=token; speaking=true;status("Speaking");
  if(!synth||!window.SpeechSynthesisUtterance){speaking=false;status("Audio unavailable. Try Repeat.");return;}
  let i=0;
  function play(){
   if(id!==token)return;
-  if(i>=parts.length){speaking=false;onFinish();status(ready());return;}
+  if(i>=parts.length){if(deferredFeedback){parts.push({text:deferredFeedback});deferredFeedback="";play();return;}speaking=false;onFinish();status(afterStatus());return;}
   const part=parts[i++];
   const u=new SpeechSynthesisUtterance(part.text);
   u.rate=.8;u.lang="en-US";
@@ -155,6 +165,25 @@ function speak(parts,onFinish=()=>{}){
  play();
 }
 function say(text){speak([{text}]);}
+// The action happens first; acknowledgement is prepended to any ensuing cue.
+// A rejected press must not interrupt an already-playing Standard cue.
+function acknowledgeOnly(label){
+ const lastStatus=$("status").textContent;
+ const guidance=/^(Hear this cue first|Not paused|Already at the|Reference step unavailable|Could not remove|The numbered|The cue text differs|Expected all|This is not)/.test(lastStatus)?" "+lastStatus:"";
+ const message=label+"."+guidance;
+ if(speaking){deferredFeedback=message+" No change was made. Try again when ready.";return;}
+ speak([{text:message}],()=>{},()=>lastStatus);
+}
+function bindButton(id,action){
+ const button=$(id);
+ button.onclick=()=>{
+  if(button.hidden)return;
+  actionLabel=button.textContent.trim();
+  try{action();}finally{
+   if(actionLabel){const label=actionLabel;actionLabel="";acknowledgeOnly(label);}
+  }
+ };
+}
 function read(){
  played=false;
  const text=current();
@@ -174,7 +203,8 @@ function referenceRead(){
  speak(parts);
 }
 function openAdvanced(){
- if(advanced||pending||cues.length!==COUNT)return;
+ if(advanced||inSettings||cues.length!==COUNT)return;
+ if(pending){blocked();return;}
  stop();
  if(step>0&&step<LAST){paused=true;played=false;save();}
  advanced=true;choosingSection=false;referenceStep=step===0?1:Math.min(step,COUNT);
@@ -196,7 +226,7 @@ function chooseSection(n){
 }
 function cancelSection(){
  if(!advanced||!choosingSection)return;
- choosingSection=false;render();status(ready());
+ stop();choosingSection=false;render();status(ready());
 }
 function returnStandard(){
  if(!advanced)return;
@@ -204,7 +234,7 @@ function returnStandard(){
 }
 function blocked(){say(pending==="remove"?"Removal requested. Say Tap Confirm Remove, or Tap Resume to cancel.":"Restart requested. Say Tap Confirm Restart, or Tap Resume to cancel.");}
 function next(){
- if(advanced)return;
+ if(advanced||inSettings)return;
  if(pending){blocked();return;}
  if(paused){say("Reader paused. Say Tap Resume to continue.");return;}
  if(step===LAST){say(current());return;}
@@ -213,46 +243,57 @@ function next(){
  step++;save();render();read();
 }
 function repeat(){
- if(advanced)return;
+ if(advanced||inSettings)return;
  if(pending){blocked();return;}
  if(paused){say("Reader paused. Say Tap Resume to continue.");return;}
  read();
 }
 function pause(){
- if(advanced)return;
+ if(advanced||inSettings)return;
  if(pending){pending="";render();}
  if(step>0&&step<LAST){stop();paused=true;played=false;save();status("Paused — Tap Resume");}
  else {stop();status(ready());}
 }
 function resume(){
- if(advanced)return;
+ if(advanced||inSettings)return;
  if(pending){pending="";render();if(paused){say("Canceled. Say Tap Resume to continue.");}else{read();}return;}
  if(!paused){if(step===0||step===LAST)say(current());else status("Not paused. Tap Repeat to hear the cue.");return;}
  paused=false;recovered=false;save();render();read();
 }
 function restart(){
- if(advanced)return;
+ if(advanced||inSettings)return;
  if(pending!=="restart"){pending="restart";render();blocked();return;}
  stop();step=0;paused=false;recovered=false;played=false;pending="";save();render();say("Reader restarted. Say Tap Start to begin.");
 }
+function openSettings(){
+ if(advanced||inSettings||cues.length!==COUNT)return;
+ if(pending){blocked();return;}
+ stop();if(step>0&&step<LAST){paused=true;played=false;save();}
+ inSettings=true;render();status(ready());
+}
+function closeSettings(){
+ if(!inSettings)return;
+ stop();if(pending==="remove"){pending="";render();status("Removal canceled.");return;}
+ inSettings=false;render();status(ready());
+}
 function remove(){
- if(advanced)return;
- if(pending!=="remove"){pending="remove";render();blocked();return;}
+ if(!inSettings)return;
+ if(pending!=="remove"){pending="remove";render();say("This erases the script and saved progress on this device. Say Tap Confirm Remove, or Tap Cancel.");return;}
  stop();
  try{localStorage.removeItem(KEY);storageOK=true;}catch(e){storageOK=false;status("Could not remove the saved script.");return;}
- cues=[];step=0;paused=false;played=false;recovered=false;pending="";$("file").value="";$("paste").value="";render();status("Script removed from browser storage.");
+ cues=[];step=0;paused=false;played=false;recovered=false;pending="";inSettings=false;$("file").value="";$("paste").value="";render();status("Script removed from browser storage.");
 }
-async function load(raw){
+async function load(raw,buttonLabel=""){
  if(busy)return;busy=true;
  try{
   status("Checking script…");
   const input=extract(raw);
   if(!await verified(input))throw Error("The cue text differs from the approved version 1.4 wording. Nothing was loaded.");
-  stop();advanced=false;choosingSection=false;cues=input;step=0;paused=false;played=false;recovered=false;pending="";
+  stop();advanced=false;choosingSection=false;inSettings=false;cues=input;step=0;paused=false;played=false;recovered=false;pending="";
   $("file").value="";$("paste").value="";
   save();render();status("Script verified — Tap Start");
  }catch(e){status(e.message||"Script could not be loaded.");}
- finally{busy=false;}
+ finally{busy=false;if(buttonLabel)acknowledgeOnly(buttonLabel);}
 }
 async function init(){
  try{
@@ -268,24 +309,25 @@ async function init(){
  render();status(cues.length?ready():"Load the saved rehearsal script.");
 }
 $("file").addEventListener("change",async e=>{const f=e.target.files[0];if(f){try{if(f.size>500000)throw Error("The file is too large.");await load(await f.text());}catch(e){status(e.message);}$("file").value="";}});
-$("import").onclick=()=>load($("paste").value);
-$("next").onclick=next;$("repeat").onclick=repeat;$("pause").onclick=pause;$("resume").onclick=resume;$("restart").onclick=restart;$("remove").onclick=remove;
-$("advanced").onclick=openAdvanced;
-$("chooseSection").onclick=showSections;
-$("sectionPrepare").onclick=()=>chooseSection(1);
-$("sectionCartridge").onclick=()=>chooseSection(4);
-$("sectionTubing").onclick=()=>chooseSection(12);
-$("sectionInsertion").onclick=()=>chooseSection(20);
-$("sectionCannula").onclick=()=>chooseSection(29);
-$("sectionResume").onclick=()=>chooseSection(33);
-$("cancelSection").onclick=cancelSection;
-$("previousRef").onclick=()=>{if(referenceStep<=1){status("Already at the first reference step.");return;}selectReference(referenceStep-1);};
-$("nextRef").onclick=()=>{if(referenceStep>=COUNT){status("Already at the last reference step.");return;}selectReference(referenceStep+1);};
-$("readRef").onclick=referenceRead;
-$("stopRef").onclick=()=>{if(advanced){stop();status("Reference playback paused — Tap Repeat to hear it again.");}};
-$("returnStandard").onclick=returnStandard;
+$("import").onclick=()=>load($("paste").value,$("import").textContent.trim());
+bindButton("next",next);bindButton("repeat",repeat);bindButton("pause",pause);bindButton("resume",resume);bindButton("restart",restart);
+bindButton("settings",openSettings);bindButton("remove",remove);bindButton("closeSettings",closeSettings);
+bindButton("advanced",openAdvanced);bindButton("chooseSection",showSections);
+bindButton("sectionPrepare",()=>chooseSection(1));
+bindButton("sectionCartridge",()=>chooseSection(4));
+bindButton("sectionTubing",()=>chooseSection(12));
+bindButton("sectionInsertion",()=>chooseSection(20));
+bindButton("sectionCannula",()=>chooseSection(29));
+bindButton("sectionResume",()=>chooseSection(33));
+bindButton("cancelSection",cancelSection);
+bindButton("previousRef",()=>{if(referenceStep<=1){status("Already at the first reference step.");return;}selectReference(referenceStep-1);});
+bindButton("nextRef",()=>{if(referenceStep>=COUNT){status("Already at the last reference step.");return;}selectReference(referenceStep+1);});
+bindButton("readRef",referenceRead);
+bindButton("stopRef",()=>{if(advanced){stop();status("Reference playback paused — Tap Repeat to hear it again.");}});
+bindButton("returnStandard",returnStandard);
 document.addEventListener("visibilitychange",()=>{
  if(!document.hidden||!cues.length)return;
+ if(inSettings){stop();pending="";render();status(ready());return;}
  if(advanced){stop();status(choosingSection?"Select a section.":"Reference playback paused — Tap Repeat to hear it again.");return;}
  if(step>0&&step<LAST){stop();paused=true;played=false;pending="";save();render();status(ready());}
 });
