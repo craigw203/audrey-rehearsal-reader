@@ -1,0 +1,92 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rehearsal Reader</title>
+<style>
+body {
+  background: #000;
+  color: #fff;
+  font: 24px Arial, sans-serif;
+  text-align: center;
+  padding: 20px;
+}
+button {
+  display: block;
+  width: 100%;
+  max-width: 500px;
+  margin: 14px auto;
+  padding: 20px;
+  font-size: 28px;
+  border-radius: 12px;
+  background: #fff;
+  color: #000;
+}
+button:disabled { opacity: 0.4; }
+</style>
+</head>
+<body>
+<h1>Rehearsal Reader</h1>
+<p>Non-medical practice only</p>
+<h2 id="counter">Ready</h2>
+<p id="instruction">Press Start.</p>
+<button id="next" onclick="next()">Start</button>
+<button onclick="repeat()">Repeat</button>
+<button onclick="pause()">Pause</button>
+<button onclick="resume()">Resume</button>
+<button onclick="restart()">Restart</button>
+<script>
+let step = 0;
+let paused = false;
+function speak(text) {
+  speechSynthesis.cancel();
+  const voice = new SpeechSynthesisUtterance(text);
+  voice.rate = 0.8;
+  speechSynthesis.speak(voice);
+}
+function render() {
+  document.getElementById("counter").textContent =
+    step === 0 ? "Ready" :
+    step === 38 ? "Complete" : `Step ${step} of 37`;
+  document.getElementById("instruction").textContent =
+    step === 0 ? "Press Start." :
+    step === 38 ? "All 37 steps completed." :
+    `Practice instruction number ${step}. Confirm when ready to continue.`;
+  document.getElementById("next").textContent =
+    step === 0 ? "Start" : step === 37 ? "Finish" : "Next";
+  document.getElementById("next").disabled =
+    paused || step === 38;
+}
+function repeat() {
+  if (!paused) {
+    speak(document.getElementById("instruction").textContent);
+  }
+}
+function next() {
+  if (paused || step === 38) return;
+  step++;
+  render();
+  repeat();
+}
+function pause() {
+  paused = true;
+  speechSynthesis.cancel();
+  render();
+}
+function resume() {
+  paused = false;
+  render();
+  repeat();
+}
+function restart() {
+  speechSynthesis.cancel();
+  step = 0;
+  paused = false;
+  render();
+}
+render();
+</script>
+</body>
+</html>
