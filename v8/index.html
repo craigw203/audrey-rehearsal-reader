@@ -25,13 +25,15 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
 .small{font-size:14px}
 #advancedPanel{flex-shrink:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #advancedNotice{grid-column:1/-1;color:#ffdc70;font-size:16px;font-weight:bold}
-#stepPicker{grid-column:1/-1;display:flex;gap:8px;align-items:center}
-#stepNumber{width:108px;min-height:54px;text-align:center;font-size:25px;border:2px solid white;border-radius:10px;background:#fff;color:#000}
-#stepPicker label{font-size:18px}
-#stepPicker button{flex:1}
+#chooseSection{grid-column:1/-1}
+#sectionMenu{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow-y:auto;justify-content:center}
+#sectionMenu button{flex-shrink:0;min-height:54px;font-size:24px}
+#sectionMenu h2{font-size:25px;margin:0 0 4px}
+#cancelSection{background:#000;color:#fff}
+@media(max-height:700px){#sectionMenu{gap:5px;justify-content:flex-start}#sectionMenu button{min-height:44px;font-size:21px;padding:6px}#sectionMenu h2{font-size:21px}}
 #returnStandard{grid-column:1/-1}
 #referenceStatus{font-size:16px}
-@media(max-height:650px){button,.fileButton{min-height:44px;font-size:20px;padding:6px}#next{min-height:52px;font-size:26px}h1{font-size:20px}h2{font-size:24px}.notice,#advancedNotice{font-size:13px}#stepNumber{min-height:44px}}
+@media(max-height:650px){button,.fileButton{min-height:44px;font-size:20px;padding:6px}#next{min-height:52px;font-size:26px}h1{font-size:20px}h2{font-size:24px}.notice,#advancedNotice{font-size:13px}}
 
 [hidden]{display:none!important}
 </style>
@@ -39,7 +41,7 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
 <body>
 <main>
 <h1>Rehearsal Reader</h1>
-<p class="version" id="version">Reader version 8</p>
+<p class="version" id="version">Reader version 8.1</p>
 <p class="notice">SIMULATION ONLY — no actual pump actions or insulin delivery.</p>
 <section id="setup" hidden>
   <p>Load the saved version 1.4 script candidate. The file stays on this device. Only the 37 spoken cues are played; facilitator notes are not spoken.</p>
@@ -63,17 +65,23 @@ button,.fileButton{width:100%;min-height:54px;padding:10px;font-size:24px;font-w
 </div>
 <div id="advancedPanel" hidden>
   <p id="advancedNotice">REFERENCE ONLY — no prior steps or checks are confirmed. Standard progress is unchanged.</p>
-  <div id="stepPicker">
-    <label for="stepNumber">Step number</label>
-    <input id="stepNumber" aria-label="Step Number" type="text" inputmode="numeric" maxlength="2" value="1">
-    <button id="go">Go to Step</button>
-  </div>
+  <button id="chooseSection">Choose Section</button>
   <button id="previousRef">Previous Step</button>
   <button id="nextRef">Next Step</button>
   <button id="readRef">Repeat</button>
   <button id="stopRef">Pause</button>
   <button id="returnStandard">Return to Standard</button>
 </div>
+<section id="sectionMenu" hidden>
+  <h2>Choose a section</h2>
+  <button id="sectionPrepare">Prepare Supplies</button>
+  <button id="sectionCartridge">Change Cartridge</button>
+  <button id="sectionTubing">Fill Tubing</button>
+  <button id="sectionInsertion">Insert Infusion Set</button>
+  <button id="sectionCannula">Fill Cannula</button>
+  <button id="sectionResume">Resume Delivery</button>
+  <button id="cancelSection">Cancel</button>
+</section>
 <p class="small" id="offline">Offline setup pending</p>
 </main>
 <script>
@@ -83,7 +91,7 @@ const EXPECTED="b665985a6dfbcf70524a1baa6009ed91e94efabe4488d18b01b41f9401c2a0ca
 const COUNT=37, LAST=38, GAP=900;
 const $=id=>document.getElementById(id);
 let cues=[],step=0,paused=false,speaking=false,played=false,recovered=false,pending="",token=0,timer=null,storageOK=true,busy=false;
-let advanced=false,referenceStep=1;
+let advanced=false,choosingSection=false,referenceStep=1;
 let synth=window.speechSynthesis;
 function status(msg){$("status").textContent=msg+(storageOK?"":" — progress not saved");}
 async function verified(q){
@@ -106,18 +114,17 @@ function stop(){
  token++;if(timer!==null){clearTimeout(timer);timer=null;}
  speaking=false;if(synth)synth.cancel();
 }
-function ready(){return advanced?"Reference only — select a step or return to Standard Mode":pending?"Confirmation pending":paused?"Paused — Tap Resume":step===LAST?"Complete":step===0?"Ready — Tap Start":played?"Ready for your command":"Tap Repeat to hear the cue";}
+function ready(){return choosingSection?"Choose a section":advanced?"Reference only — select a step or return to Standard Mode":pending?"Confirmation pending":paused?"Paused — Tap Resume":step===LAST?"Complete":step===0?"Ready — Tap Start":played?"Ready for your command":"Tap Repeat to hear the cue";}
 function current(){return step===0?"Ready to begin the simulation. Say Tap Start.":step===LAST?"Rehearsal complete. All 37 cues completed. Say Tap Restart to begin again.":cues[step-1];}
 function render(){
  const loaded=cues.length===COUNT;
- $("setup").hidden=loaded;$("counter").hidden=!loaded;$("instruction").hidden=!loaded;$("controls").hidden=!loaded||advanced;$("advancedPanel").hidden=!loaded||!advanced;
- $("version").textContent=loaded?"Reader version 8 • Script version 1.4 • 37 verified cues":"Reader version 8";
- if(!loaded)return;
+ $("setup").hidden=loaded;$("counter").hidden=!loaded||choosingSection;$("instruction").hidden=!loaded||choosingSection;$("controls").hidden=!loaded||advanced;$("advancedPanel").hidden=!loaded||!advanced||choosingSection;$("sectionMenu").hidden=!loaded||!advanced||!choosingSection;$("offline").hidden=choosingSection;
+ $("version").textContent=loaded?"Reader version 8.1 • Script version 1.4 • 37 verified cues":"Reader version 8.1";
+ if(!loaded||choosingSection)return;
  if(advanced){
   $("counter").textContent="Advanced • Step "+referenceStep+" of "+COUNT;
   $("instruction").textContent=cues[referenceStep-1];
   $("instruction").scrollTop=0;
-  $("stepNumber").value=String(referenceStep);
   return;
  }
  $("counter").textContent=step===0?"Ready":step===LAST?"Complete":"Step "+step+" of "+COUNT;
@@ -161,7 +168,7 @@ function read(){
  speak(parts,()=>{played=true;});
 }
 function referenceRead(){
- if(!advanced)return;
+ if(!advanced||choosingSection)return;
  const text=cues[referenceStep-1];
  const parts=referenceStep===2?text.match(/[^.]+\./g).map(text=>({text:text.trim(),pause:GAP})):[{text}];
  speak(parts);
@@ -170,23 +177,30 @@ function openAdvanced(){
  if(advanced||pending||cues.length!==COUNT)return;
  stop();
  if(step>0&&step<LAST){paused=true;played=false;save();}
- advanced=true;referenceStep=step===0?1:Math.min(step,COUNT);
+ advanced=true;choosingSection=false;referenceStep=step===0?1:Math.min(step,COUNT);
  render();
- status("Advanced Mode — choose a step; standard progress is unchanged.");
+ status("Advanced Mode — choose a section or move between cues.");
 }
 function selectReference(n){
- if(!advanced)return;
- if(!Number.isInteger(n)||n<1||n>COUNT){status("Enter a step number from 1 to 37.");return;}
+ if(!advanced||choosingSection)return;
+ if(!Number.isInteger(n)||n<1||n>COUNT){status("Reference step unavailable.");return;}
  stop();referenceStep=n;render();referenceRead();
 }
-function goReference(){
- const x=$("stepNumber").value.trim();
- if(!/^\d{1,2}$/.test(x)){status("Enter a step number from 1 to 37.");return;}
- selectReference(Number(x));
+function showSections(){
+ if(!advanced||choosingSection)return;
+ stop();choosingSection=true;render();status("Select a section.");
+}
+function chooseSection(n){
+ if(!advanced||!choosingSection)return;
+ choosingSection=false;selectReference(n);
+}
+function cancelSection(){
+ if(!advanced||!choosingSection)return;
+ choosingSection=false;render();status(ready());
 }
 function returnStandard(){
  if(!advanced)return;
- stop();advanced=false;render();status(ready());
+ stop();advanced=false;choosingSection=false;render();status(ready());
 }
 function blocked(){say(pending==="remove"?"Removal requested. Say Tap Confirm Remove, or Tap Resume to cancel.":"Restart requested. Say Tap Confirm Restart, or Tap Resume to cancel.");}
 function next(){
@@ -234,7 +248,7 @@ async function load(raw){
   status("Checking script…");
   const input=extract(raw);
   if(!await verified(input))throw Error("The cue text differs from the approved version 1.4 wording. Nothing was loaded.");
-  stop();advanced=false;cues=input;step=0;paused=false;played=false;recovered=false;pending="";
+  stop();advanced=false;choosingSection=false;cues=input;step=0;paused=false;played=false;recovered=false;pending="";
   $("file").value="";$("paste").value="";
   save();render();status("Script verified — Tap Start");
  }catch(e){status(e.message||"Script could not be loaded.");}
@@ -257,8 +271,14 @@ $("file").addEventListener("change",async e=>{const f=e.target.files[0];if(f){tr
 $("import").onclick=()=>load($("paste").value);
 $("next").onclick=next;$("repeat").onclick=repeat;$("pause").onclick=pause;$("resume").onclick=resume;$("restart").onclick=restart;$("remove").onclick=remove;
 $("advanced").onclick=openAdvanced;
-$("go").onclick=goReference;
-$("stepNumber").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();goReference();}});
+$("chooseSection").onclick=showSections;
+$("sectionPrepare").onclick=()=>chooseSection(1);
+$("sectionCartridge").onclick=()=>chooseSection(4);
+$("sectionTubing").onclick=()=>chooseSection(12);
+$("sectionInsertion").onclick=()=>chooseSection(20);
+$("sectionCannula").onclick=()=>chooseSection(29);
+$("sectionResume").onclick=()=>chooseSection(33);
+$("cancelSection").onclick=cancelSection;
 $("previousRef").onclick=()=>{if(referenceStep<=1){status("Already at the first reference step.");return;}selectReference(referenceStep-1);};
 $("nextRef").onclick=()=>{if(referenceStep>=COUNT){status("Already at the last reference step.");return;}selectReference(referenceStep+1);};
 $("readRef").onclick=referenceRead;
@@ -266,7 +286,7 @@ $("stopRef").onclick=()=>{if(advanced){stop();status("Reference playback paused 
 $("returnStandard").onclick=returnStandard;
 document.addEventListener("visibilitychange",()=>{
  if(!document.hidden||!cues.length)return;
- if(advanced){stop();status("Reference playback paused — Tap Repeat to hear it again.");return;}
+ if(advanced){stop();status(choosingSection?"Select a section.":"Reference playback paused — Tap Repeat to hear it again.");return;}
  if(step>0&&step<LAST){stop();paused=true;played=false;pending="";save();render();status(ready());}
 });
 init();
