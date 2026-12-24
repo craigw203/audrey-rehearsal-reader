@@ -79,7 +79,7 @@ button {
 <body>
 <main>
 <h1>Rehearsal Reader</h1>
-<p class="version">Version 4 — Non-medical practice only</p>
+<p class="version">Version 5 — Non-medical practice only</p>
 <h2 id="counter">Ready</h2>
 <div id="instruction"></div>
 <p id="status" role="status">Ready</p>
@@ -93,14 +93,56 @@ button {
 </main>
 
 <script>
+const STORAGE_KEY = "rehearsalReaderV5Progress";
+
 let step = 0;
 let paused = false;
 let speaking = false;
 let restartPending = false;
 let speechId = 0;
+let recovered = false;
+let storageAvailable = true;
 
 function status(message) {
-  document.getElementById("status").textContent = message;
+  document.getElementById("status").textContent =
+    message + (storageAvailable ? "" : " — Progress storage unavailable");
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ step: step })
+    );
+    storageAvailable = true;
+  } catch (error) {
+    storageAvailable = false;
+  }
+}
+
+function restoreProgress() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    if (!saved) return;
+
+    const data = JSON.parse(saved);
+
+    if (
+      Number.isInteger(data.step) &&
+      data.step >= 0 &&
+      data.step <= 38
+    ) {
+      step = data.step;
+
+      if (step > 0 && step < 38) {
+        paused = true;
+        recovered = true;
+      }
+    }
+  } catch (error) {
+    storageAvailable = false;
+  }
 }
 
 function stopSpeech() {
@@ -111,13 +153,14 @@ function stopSpeech() {
 
 function readyMessage() {
   if (restartPending) return "Restart confirmation pending";
-  if (paused) return "Paused";
+  if (paused) return "Paused — Say Tap Resume";
   if (step === 38) return "Complete";
   return "Ready for your command";
 }
 
 function speak(text) {
   stopSpeech();
+
   const id = speechId;
   speaking = true;
   status("Speaking");
@@ -135,7 +178,7 @@ function speak(text) {
   utterance.onerror = function() {
     if (id !== speechId) return;
     speaking = false;
-    status("Audio unavailable. Try Repeat.");
+    status("Audio unavailable. Try Repeat or Resume.");
   };
 
   speechSynthesis.speak(utterance);
@@ -170,7 +213,9 @@ function render() {
     `Step ${step} of 37`;
 
   document.getElementById("instruction").textContent =
-    instruction();
+    recovered
+      ? `Saved progress restored at step ${step}. Say Tap Resume.`
+      : instruction();
 
   document.getElementById("next").textContent =
     step === 0 ? "Start" :
@@ -184,6 +229,14 @@ function restartGuidance() {
   speak("Restart requested. Say Tap Confirm Restart to restart, or Tap Resume to cancel.");
 }
 
+function pausedGuidance() {
+  if (recovered) {
+    speak(`Saved progress restored at step ${step}. Say Tap Resume to continue.`);
+  } else {
+    speak("Reader paused. Say Tap Resume to continue.");
+  }
+}
+
 function next() {
   if (restartPending) {
     restartGuidance();
@@ -191,7 +244,7 @@ function next() {
   }
 
   if (paused) {
-    speak("Reader paused. Say Tap Resume.");
+    pausedGuidance();
     return;
   }
 
@@ -206,6 +259,7 @@ function next() {
   }
 
   step++;
+  saveProgress();
   render();
   readInstruction();
 }
@@ -217,7 +271,7 @@ function repeat() {
   }
 
   if (paused) {
-    speak("Reader paused. Say Tap Resume to continue.");
+    pausedGuidance();
     return;
   }
 
@@ -231,7 +285,7 @@ function pause() {
   }
 
   if (paused) {
-    speak("Reader is already paused. Say Tap Resume.");
+    pausedGuidance();
     return;
   }
 
@@ -241,6 +295,7 @@ function pause() {
   }
 
   paused = true;
+  saveProgress();
   speak("Reader paused. Say Tap Resume when ready.");
 }
 
@@ -268,6 +323,9 @@ function resume() {
   }
 
   paused = false;
+  recovered = false;
+  saveProgress();
+  render();
   readInstruction();
 }
 
@@ -282,12 +340,16 @@ function restart() {
   stopSpeech();
   step = 0;
   paused = false;
+  recovered = false;
   restartPending = false;
+  saveProgress();
   render();
   speak("Reader restarted. Say Tap Start to begin.");
 }
 
+restoreProgress();
 render();
+status(readyMessage());
 </script>
 </body>
 </html>
