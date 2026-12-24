@@ -6,145 +6,103 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rehearsal Reader</title>
 <style>
+* {
+  box-sizing: border-box;
+}
 body {
+  margin: 0;
   background: #000;
   color: #fff;
-  font: 24px Arial, sans-serif;
+  font-family: Arial, sans-serif;
+}
+main {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  gap: 8px;
+  max-width: 600px;
+  margin: auto;
   text-align: center;
-  padding: 20px;
+}
+h1 {
+  font-size: 24px;
+  margin: 4px 0;
+}
+h2 {
+  font-size: 28px;
+  margin: 4px 0;
+}
+.version {
+  font-size: 14px;
+  margin: 0;
+}
+#instruction {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 26px;
+  line-height: 1.4;
+  padding: 8px;
+}
+#status {
+  font-size: 16px;
+  min-height: 20px;
+  margin: 0;
+}
+.controls {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 button {
-  display: block;
   width: 100%;
-  max-width: 500px;
-  margin: 14px auto;
-  padding: 20px;
-  font-size: 28px;
-  border-radius: 12px;
-  background: #fff;
-  color: #000;
+  min-height: 54px;
+  padding: 10px;
+  font-size: 24px;
+  font-weight: bold;
+  border: 2px solid white;
+  border-radius: 10px;
+  background: white;
+  color: black;
 }
-button:disabled { opacity: 0.4; }
-#status { color: #aaffaa; font-size: 20px; }
+button:disabled {
+  opacity: 0.4;
+}
+#next {
+  grid-column: 1 / -1;
+  min-height: 64px;
+  font-size: 30px;
+}
 </style>
 </head>
 <body>
+<main>
 <h1>Rehearsal Reader</h1>
-<p>Version 2 — Non-medical practice only</p>
-<p id="status" role="status">Voice control off</p>
+<p class="version">Version 3 — Non-medical practice only</p>
 <h2 id="counter">Ready</h2>
-<p id="instruction">Press Start.</p>
-<button onclick="enableVoice()">Enable Voice Control</button>
-<button onclick="disableVoice()">Disable Voice Control</button>
+<div id="instruction">Say Tap Start or press Start.</div>
+<p id="status" role="status">Ready</p>
+<div class="controls">
 <button id="next" onclick="next()">Start</button>
 <button onclick="repeat()">Repeat</button>
 <button onclick="pause()">Pause</button>
 <button onclick="resume()">Resume</button>
 <button onclick="restart()">Restart</button>
+</div>
+</main>
+
 <script>
 let step = 0;
 let paused = false;
-let voiceEnabled = false;
 let speaking = false;
-let listening = false;
-let recognition = null;
 let speechId = 0;
-let restartTimer = null;
-
-const SpeechRecognition =
-  window.SpeechRecognition ||
-  window.webkitSpeechRecognition;
 
 function status(message) {
   document.getElementById("status").textContent = message;
-}
-
-function listen() {
-  if (!voiceEnabled || speaking || listening ||
-      !recognition || step === 38) return;
-  try {
-    recognition.start();
-  } catch (error) {
-    status("Microphone unavailable. Tap Enable Voice Control.");
-  }
-}
-
-function scheduleListen() {
-  clearTimeout(restartTimer);
-  restartTimer = setTimeout(listen, 500);
-}
-
-function enableVoice() {
-  if (!SpeechRecognition) {
-    status("Voice recognition is not supported in this browser.");
-    return;
-  }
-  if (voiceEnabled) return;
-
-  recognition = new SpeechRecognition();
-  recognition.lang = "en-US";
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
-
-  recognition.onstart = function() {
-    listening = true;
-    status("Listening for a command...");
-  };
-
-  recognition.onresult = function(event) {
-    if (!voiceEnabled || speaking) return;
-
-    const command = event.results[0][0].transcript
-      .toLowerCase()
-      .replace(/[.,!?]/g, "")
-      .trim();
-
-    switch (command) {
-      case "start":
-        if (step === 0) next();
-        break;
-      case "next":
-      case "done":
-      case "ready":
-        if (step > 0) next();
-        break;
-      case "repeat":
-        repeat();
-        break;
-      case "pause":
-        pause();
-        break;
-      case "resume":
-        resume();
-        break;
-      default:
-        status("Command not recognized: " + command);
-    }
-  };
-
-  recognition.onend = function() {
-    listening = false;
-    if (voiceEnabled && !speaking) scheduleListen();
-  };
-
-  recognition.onerror = function(event) {
-    if (event.error === "aborted" ||
-        event.error === "no-speech") return;
-    voiceEnabled = false;
-    status("Voice error: " + event.error +
-      ". Use buttons or enable voice again.");
-  };
-
-  voiceEnabled = true;
-  listen();
-}
-
-function disableVoice() {
-  voiceEnabled = false;
-  clearTimeout(restartTimer);
-  if (recognition) recognition.abort();
-  status("Voice control off");
 }
 
 function stopSpeech() {
@@ -154,51 +112,52 @@ function stopSpeech() {
 }
 
 function speak(text) {
-  clearTimeout(restartTimer);
-  const id = ++speechId;
+  stopSpeech();
+  const id = speechId;
   speaking = true;
-
-  if (recognition && listening) {
-    recognition.abort();
-  }
-
-  speechSynthesis.cancel();
+  status("Speaking");
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = 0.8;
   utterance.lang = "en-US";
 
-  utterance.onend = utterance.onerror = function() {
+  utterance.onend = function() {
     if (id !== speechId) return;
     speaking = false;
-    if (voiceEnabled) scheduleListen();
+    status("Ready for your command");
   };
 
-  if (voiceEnabled) status("Speaking...");
+  utterance.onerror = function() {
+    if (id !== speechId) return;
+    speaking = false;
+    status("Audio unavailable. Try Repeat.");
+  };
+
   speechSynthesis.speak(utterance);
 }
 
 function render() {
   document.getElementById("counter").textContent =
     step === 0 ? "Ready" :
-    step === 38 ? "Complete" : `Step ${step} of 37`;
+    step === 38 ? "Complete" :
+    `Step ${step} of 37`;
 
   document.getElementById("instruction").textContent =
-    step === 0 ? "Press Start." :
+    step === 0 ? "Say Tap Start or press Start." :
     step === 38 ? "All 37 steps completed." :
     `Practice instruction number ${step}. Confirm when ready to continue.`;
 
   document.getElementById("next").textContent =
-    step === 0 ? "Start" : step === 37 ? "Finish" : "Next";
+    step === 0 ? "Start" :
+    step === 37 ? "Finish" : "Next";
 
   document.getElementById("next").disabled =
     paused || step === 38;
 }
 
 function repeat() {
-  if (!paused && !speaking) {
-    speak(document.getElementById("instruction").textContent);
-  }
+  if (paused) return;
+  speak(document.getElementById("instruction").textContent);
 }
 
 function next() {
@@ -212,8 +171,7 @@ function pause() {
   paused = true;
   stopSpeech();
   render();
-  status("Paused. Say Resume or press Resume.");
-  if (voiceEnabled) scheduleListen();
+  status("Paused");
 }
 
 function resume() {
@@ -224,14 +182,16 @@ function resume() {
 }
 
 function restart() {
+  if (!confirm("Restart from the beginning?")) return;
   stopSpeech();
   step = 0;
   paused = false;
   render();
-  if (voiceEnabled) scheduleListen();
+  status("Ready");
 }
 
 render();
 </script>
 </body>
 </html>
+ 
